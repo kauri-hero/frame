@@ -16,6 +16,14 @@ const knownTokens = [
   }
 ]
 
+const customToken = {
+  chainId: 10,
+  address: '0x1111111111111111111111111111111111111111',
+  name: 'Token',
+  symbol: 'TKN',
+  decimals: 18
+}
+
 let balances
 
 beforeAll(() => {
@@ -32,6 +40,9 @@ beforeEach(() => {
 
 afterEach(() => {
   balances.stop()
+  store.set('selected.current', '')
+  store.set('selected.last', '')
+  store.set('main.tokens.custom', [])
 })
 
 it('scans for balances when setting an address if the controller is ready', () => {
@@ -64,4 +75,88 @@ it('scans for balances every 10 minutes when paused', () => {
   jest.advanceTimersByTime(10 * 60 * 1000)
 
   expect(balancesController.updateKnownTokenBalances).toHaveBeenCalledTimes(1)
+})
+
+it('refresh scans the active account immediately and ignores a second call within 5 seconds', () => {
+  balancesController.isRunning.mockReturnValue(true)
+  store.set('selected.current', address)
+  store.set('main.tokens.custom', [customToken])
+
+  balances.refresh()
+  jest.advanceTimersByTime(1)
+
+  expect(balancesController.updateChainBalances).toHaveBeenCalledWith(address, expect.arrayContaining([10]))
+  expect(balancesController.updateKnownTokenBalances).toHaveBeenCalledWith(
+    address,
+    expect.arrayContaining([expect.objectContaining({ symbol: 'TKN' })])
+  )
+
+  balancesController.updateChainBalances.mockClear()
+  balancesController.updateKnownTokenBalances.mockClear()
+
+  balances.refresh()
+  jest.advanceTimersByTime(1)
+
+  expect(balancesController.updateChainBalances).not.toHaveBeenCalled()
+
+  jest.advanceTimersByTime(5000)
+  balances.refresh()
+  jest.advanceTimersByTime(1)
+
+  expect(balancesController.updateKnownTokenBalances).toHaveBeenCalledWith(
+    address,
+    expect.arrayContaining([expect.objectContaining({ symbol: 'TKN' })])
+  )
+})
+
+it('uses the last opened account when the current card is collapsed', () => {
+  balancesController.isRunning.mockReturnValue(true)
+  store.set('selected.current', '')
+  store.set('selected.last', address)
+
+  balances.refresh()
+  jest.advanceTimersByTime(1)
+
+  expect(balancesController.updateChainBalances).toHaveBeenCalledWith(address, expect.arrayContaining([10]))
+})
+
+it('does not scan when refresh has no account', () => {
+  balancesController.isRunning.mockReturnValue(true)
+  store.set('selected.current', '')
+  store.set('selected.last', '')
+
+  balances.refresh()
+  jest.advanceTimersByTime(1)
+
+  expect(balancesController.updateChainBalances).not.toHaveBeenCalled()
+})
+
+it('resume without a paused scan refreshes balances', () => {
+  balancesController.isRunning.mockReturnValue(true)
+  store.set('selected.current', '')
+  store.set('selected.last', address)
+  store.set('main.tokens.custom', [customToken])
+
+  balances.resume()
+  jest.advanceTimersByTime(1)
+
+  expect(balancesController.updateKnownTokenBalances).toHaveBeenCalledWith(
+    address,
+    expect.arrayContaining([expect.objectContaining({ symbol: 'TKN' })])
+  )
+})
+
+it('restarts a paused scan even if a refresh just happened', () => {
+  balancesController.isRunning.mockReturnValue(true)
+  store.set('selected.current', address)
+
+  balances.refresh()
+  jest.advanceTimersByTime(1)
+  balances.pause()
+
+  balancesController.updateChainBalances.mockClear()
+  balances.resume()
+  jest.advanceTimersByTime(1)
+
+  expect(balancesController.updateChainBalances).toHaveBeenCalledWith(address, expect.arrayContaining([10]))
 })

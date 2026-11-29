@@ -14,7 +14,13 @@ let dataManager, mockBalances
 beforeEach(() => {
   store.set('tray.open', true)
 
-  mockBalances = { start: jest.fn(), stop: jest.fn(), pause: jest.fn(), resume: jest.fn() }
+  mockBalances = {
+    start: jest.fn(),
+    stop: jest.fn(),
+    pause: jest.fn(),
+    resume: jest.fn(),
+    refresh: jest.fn()
+  }
   dataManager = externalData()
 })
 
@@ -23,10 +29,15 @@ afterEach(() => {
 })
 
 describe('hiding and showing the tray', () => {
-  it('pauses the balances scanner if the tray is hidden for 1 minute', () => {
-    setTrayShown(false)
+  it('pauses the balances scanner if the tray is hidden for 1 second', () => {
+    store.set('tray.open', false)
+    store.getObserver('externalData:tray').fire()
 
-    expect(mockBalances.pause).toHaveBeenCalled()
+    jest.advanceTimersByTime(999)
+    expect(mockBalances.pause).not.toHaveBeenCalled()
+
+    jest.advanceTimersByTime(1)
+    expect(mockBalances.pause).toHaveBeenCalledTimes(1)
   })
 
   it('does not pause the balances scanner if the tray was already hidden', () => {
@@ -36,17 +47,34 @@ describe('hiding and showing the tray', () => {
     expect(mockBalances.pause).toHaveBeenCalledTimes(1)
   })
 
-  it('does not attempt to resume the balances scanner the first time the tray is shown', () => {
+  it('scans balances the first time the tray is shown', () => {
     setTrayShown(true)
 
+    expect(mockBalances.refresh).toHaveBeenCalledTimes(1)
     expect(mockBalances.resume).not.toHaveBeenCalled()
   })
 
-  it('resumes the balances scanner when the tray is shown after previously being hidden', () => {
+  it('refreshes balances when the tray is shown before the pause timer fires', () => {
+    store.set('tray.open', false)
+    store.getObserver('externalData:tray').fire()
+
+    jest.advanceTimersByTime(300)
+    expect(mockBalances.pause).not.toHaveBeenCalled()
+
+    store.set('tray.open', true)
+    store.getObserver('externalData:tray').fire()
+
+    expect(mockBalances.resume).toHaveBeenCalledTimes(1)
+    expect(mockBalances.refresh).toHaveBeenCalledTimes(1)
+    expect(mockBalances.pause).not.toHaveBeenCalled()
+  })
+
+  it('resumes and refreshes balances when the tray is shown after being hidden', () => {
     setTrayShown(false)
     setTrayShown(true)
 
-    expect(mockBalances.resume).toHaveBeenCalled()
+    expect(mockBalances.resume).toHaveBeenCalledTimes(1)
+    expect(mockBalances.refresh).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -15,9 +15,12 @@ const scanInterval = {
   inactive: 60 * 10
 }
 
+// Tray show/focus changes share one scan inside this window.
+const REFRESH_THROTTLE_MS = 5 * 1000
+
 export default function (store: Store) {
   const storeApi = {
-    getActiveAddress: () => (store('selected.current') || '') as Address,
+    getActiveAddress: () => (store('selected.current') || store('selected.last') || '') as Address,
     getNetwork: (id: number) => (store('main.networks.ethereum', id) || {}) as Chain,
     getNativeCurrencySymbol: (id: number) =>
       store('main.networksMeta.ethereum', id, 'nativeCurrency', 'symbol') as string,
@@ -44,6 +47,7 @@ export default function (store: Store) {
   let scan: NodeJS.Timeout | null
   let workerController: BalancesWorkerController | null
   let onResume: (() => void) | null
+  let refreshThrottle: NodeJS.Timeout | null = null
 
   function attemptRestart() {
     log.warn(`balances controller stopped, restarting in ${RESTART_WAIT} seconds`)
@@ -95,8 +99,43 @@ export default function (store: Store) {
     setAddress(storeApi.getActiveAddress())
   }
 
+  function clearRefreshThrottle() {
+    if (refreshThrottle) {
+      clearTimeout(refreshThrottle)
+      refreshThrottle = null
+    }
+  }
+
+  function armRefreshThrottle() {
+    clearRefreshThrottle()
+
+    refreshThrottle = setTimeout(() => {
+      refreshThrottle = null
+    }, REFRESH_THROTTLE_MS)
+  }
+
+  function refresh() {
+    const address = storeApi.getActiveAddress()
+
+    if (!address) return
+
+    if (refreshThrottle) {
+      log.verbose('skipping balances refresh, refreshed recently', { address })
+      return
+    }
+
+    armRefreshThrottle()
+    startScan(address)
+  }
+
   function resume() {
-    if (onResume) onResume()
+    if (onResume) {
+      // A scan that was paused should restart even inside the refresh window.
+      armRefreshThrottle()
+      onResume()
+    } else {
+      refresh()
+    }
 
     onResume = null
   }
@@ -123,6 +162,7 @@ export default function (store: Store) {
   function stop() {
     log.verbose('stopping balances updates')
 
+    clearRefreshThrottle()
     stopScan()
 
     if (workerController) {
@@ -327,5 +367,5 @@ export default function (store: Store) {
     runWhenReady(() => workerController?.updateKnownTokenBalances(address, tokens))
   }
 
-  return { start, stop, resume, pause, setAddress, addNetworks, addTokens }
+  return { start, stop, resume, pause, refresh, setAddress, addNetworks, addTokens }
 }
